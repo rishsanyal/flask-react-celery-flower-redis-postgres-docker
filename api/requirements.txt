@@ -33,3 +33,4 @@ email_validator
 Flask-Bcrypt==0.7.1
 jinja2==3.0.3
 twilio
+requests==2.31.0

@@ -45,6 +45,8 @@ class UserProfile(sql_db.Model):
 
 
 with app.app_context():
+    # Import LeetCode models so SQLAlchemy registers their tables
+    from models.leetcode_models import LeetCodeUser, LeetCodeDailyProgress  # noqa: F401
     sql_db.create_all()
 
     if not User.query.filter_by(username='user1').first():

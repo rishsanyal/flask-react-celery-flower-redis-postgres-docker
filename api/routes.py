@@ -31,8 +31,11 @@ from sqlalchemy.exc import (
 )
 
 
+from flask import request, jsonify
+
 from auth.auth_models import User
 from forms import login_form, register_form
+from models.leetcode_models import LeetCodeUser, LeetCodeDailyProgress
 
 from werkzeug.routing import BuildError
 
@@ -49,6 +52,65 @@ app = create_app()
 def add(param1: int, param2: int) -> str:
     task = celery.send_task('tasks.add', args=[param1, param2], kwargs={})
     return "Ok"
+
+
+## LEETCODE SCRAPER ROUTES
+
+@app.route('/leetcode/users', methods=['GET'])
+def list_leetcode_users():
+    """Return all tracked LeetCode users."""
+    users = LeetCodeUser.query.all()
+    return jsonify([u.to_dict() for u in users])
+
+
+@app.route('/leetcode/users', methods=['POST'])
+def add_leetcode_user():
+    """Register a new LeetCode username to track.
+
+    Body: {"username": "some_leetcode_handle"}
+    """
+    body = request.get_json(silent=True) or {}
+    username = (body.get('username') or '').strip()
+    if not username:
+        return jsonify({'error': 'username is required'}), 400
+
+    if LeetCodeUser.query.filter_by(username=username).first():
+        return jsonify({'error': f'"{username}" is already tracked'}), 409
+
+    user = LeetCodeUser(username=username)
+    sql_db.session.add(user)
+    sql_db.session.commit()
+    return jsonify(user.to_dict()), 201
+
+
+@app.route('/leetcode/users/<string:username>', methods=['DELETE'])
+def remove_leetcode_user(username: str):
+    """Deactivate a tracked LeetCode user (soft delete)."""
+    user = LeetCodeUser.query.filter_by(username=username).first_or_404()
+    user.is_active = False
+    sql_db.session.commit()
+    return jsonify({'status': 'deactivated', 'username': username})
+
+
+@app.route('/leetcode/users/<string:username>/scrape', methods=['POST'])
+def trigger_scrape(username: str):
+    """Manually trigger a scrape for a single user right now."""
+    user = LeetCodeUser.query.filter_by(username=username, is_active=True).first_or_404()
+    task = celery.send_task('tasks.scrape_leetcode_user', args=[user.username])
+    return jsonify({'status': 'queued', 'task_id': task.id}), 202
+
+
+@app.route('/leetcode/users/<string:username>/progress', methods=['GET'])
+def get_user_progress(username: str):
+    """Return all stored daily progress records for a user."""
+    user = LeetCodeUser.query.filter_by(username=username).first_or_404()
+    records = (
+        LeetCodeDailyProgress.query
+        .filter_by(user_id=user.id)
+        .order_by(LeetCodeDailyProgress.scrape_date.desc())
+        .all()
+    )
+    return jsonify([r.to_dict() for r in records])
 
 @app.before_request
 def session_handler():
